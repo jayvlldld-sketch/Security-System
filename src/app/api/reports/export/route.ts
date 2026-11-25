@@ -1,5 +1,5 @@
 import { manilaDateKey } from "@/lib/attendance/policy";
-import { getAuthenticatedProfile } from "@/lib/auth/profile";
+import { isUserRole } from "@/lib/auth/roles";
 import { loadReportSnapshot } from "@/lib/reports/load";
 import {
   EXPORT_LIMIT,
@@ -9,15 +9,29 @@ import {
   toExcelXml,
   toPdf,
 } from "@/lib/reports/model";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
-  const profile = await getAuthenticatedProfile();
-  if (profile.role !== "hr") {
+  const supabase = await createSupabaseServerClient();
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData.user) {
+    return new Response("Authentication is required.", { status: 401 });
+  }
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role, is_active")
+    .eq("id", userData.user.id)
+    .maybeSingle();
+  if (!profile || !profile.is_active || !isUserRole(profile.role) || profile.role !== "hr") {
     return new Response("HR access is required.", { status: 403 });
   }
+
   const url = new URL(request.url);
   const format = url.searchParams.get("format");
-  const filters = readReportFilters(Object.fromEntries(url.searchParams.entries()), manilaDateKey(new Date()));
+  const filters = readReportFilters(
+    Object.fromEntries(url.searchParams.entries()),
+    manilaDateKey(new Date()),
+  );
   let loaded;
   try {
     loaded = await loadReportSnapshot(filters);
@@ -29,16 +43,21 @@ export async function GET(request: Request) {
     return new Response(table.error, { status: 400 });
   }
   if (table.rows.length > EXPORT_LIMIT) {
-    return new Response(`This export has more than ${EXPORT_LIMIT} rows. Narrow the filters and try again.`, {
-      status: 413,
-    });
+    return new Response(
+      `This export has more than ${EXPORT_LIMIT} rows. Narrow the filters and try again.`,
+      { status: 413 },
+    );
   }
-  const filename = `${filters.report}-report`;
+  const filename = `${filters.report}-report`.replace(/[^a-z0-9-_]/gi, "");
   if (format === "csv") {
     return fileResponse(toCsv(table), `${filename}.csv`, "text/csv; charset=utf-8");
   }
   if (format === "xlsx") {
-    return fileResponse(toExcelXml(table), `${filename}.xls`, "application/vnd.ms-excel; charset=utf-8");
+    return fileResponse(
+      toExcelXml(table),
+      `${filename}.xls`,
+      "application/vnd.ms-excel; charset=utf-8",
+    );
   }
   if (format === "pdf") {
     return new Response(Buffer.from(toPdf(table)), {
@@ -46,6 +65,7 @@ export async function GET(request: Request) {
         "Content-Type": "application/pdf",
         "Content-Disposition": `attachment; filename="${filename}.pdf"`,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   }
@@ -58,6 +78,7 @@ function fileResponse(body: string, filename: string, contentType: string) {
       "Content-Type": contentType,
       "Content-Disposition": `attachment; filename="${filename}"`,
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

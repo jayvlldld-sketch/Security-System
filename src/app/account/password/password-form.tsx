@@ -5,6 +5,7 @@ import {
   replaceTemporaryPassword,
   type RequiredPasswordState,
 } from "@/app/account/password/actions";
+import { PasswordInput } from "@/components/password-input";
 
 const initialState: RequiredPasswordState = { error: null };
 
@@ -15,50 +16,44 @@ export function RequiredPasswordForm() {
   );
 
   return (
-    <form action={formAction} className="mt-8 space-y-5">
-      <label className="block text-sm font-semibold text-slate-700">
+    <form action={formAction} className="mt-6 space-y-5">
+      <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
         Temporary password
-        <input
+        <PasswordInput
           autoComplete="current-password"
-          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-4 focus:ring-blue-100"
           name="current_password"
           required
-          type="password"
         />
       </label>
-      <label className="block text-sm font-semibold text-slate-700">
+      <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
         New password
-        <input
+        <PasswordInput
           autoComplete="new-password"
-          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-4 focus:ring-blue-100"
           minLength={6}
           name="new_password"
           required
-          type="password"
         />
       </label>
-      <label className="block text-sm font-semibold text-slate-700">
+      <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
         Confirm new password
-        <input
+        <PasswordInput
           autoComplete="new-password"
-          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-4 focus:ring-blue-100"
           minLength={6}
           name="confirm_password"
           required
-          type="password"
         />
       </label>
       {state.error ? (
         <p
           aria-live="polite"
-          className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800"
+          className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-300"
           role="alert"
         >
           {state.error}
         </p>
       ) : null}
       <button
-        className="w-full rounded-lg bg-blue-900 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+        className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
         disabled={pending}
         type="submit"
       >

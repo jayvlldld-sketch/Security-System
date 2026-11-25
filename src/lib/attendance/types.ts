@@ -20,6 +20,8 @@ export type AttendanceView = {
   postName: string;
   locationName: string;
   shiftLabel: string;
+  timeInAt: string | null;
+  timeOutAt: string | null;
   timeInLabel: string;
   timeOutLabel: string;
   durationLabel: string;

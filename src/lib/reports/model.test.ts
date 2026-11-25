@@ -184,5 +184,14 @@ describe("Phase 8 reports", () => {
     });
     assert.match(csv, /"Ada, ""Lovelace"""/);
     assert.equal(validateReportFilters({ ...filters, report: "personnel", from: "2026-11-10", to: "2026-11-01" }), "The start date cannot be after the end date.");
+    const formulaCsv = toCsv({
+      title: "Personnel report",
+      summary: [],
+      columns: [{ key: "name", label: "Name" }],
+      rows: [{ name: "=SUM(A1:A2)" }],
+      notes: [],
+      error: null,
+    });
+    assert.match(formulaCsv, /"'=SUM\(A1:A2\)"/);
   });
 });

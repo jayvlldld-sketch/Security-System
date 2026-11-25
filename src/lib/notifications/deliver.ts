@@ -1,4 +1,6 @@
 import "server-only";
+import nodemailer from "nodemailer";
+import type { StaffInviteRole } from "@/lib/personnel/staff-invite";
 import {
   buildAccountEmail,
   buildAccountSms,
@@ -13,9 +15,8 @@ import {
   philippineMobileE164,
   providerPhone,
   type ProviderAttempt,
+  type SmsProvider,
 } from "@/lib/notifications/sms-policy";
-
-// ponytail: fetch the configured provider directly. No email or SMS SDK until one is actually used.
 
 const requestTimeoutMs = 10_000;
 
@@ -24,39 +25,57 @@ export async function deliverAccountEmail(input: {
   fullName: string;
   employeeNumber: string;
   smsSent: boolean;
+  role?: StaffInviteRole;
 }): Promise<NoticeResult> {
   if (!emailProviderConfigured()) {
     return { status: "not_configured", detail: missingEmailConfigurationDetail() };
   }
 
-  const apiKey = process.env.RESEND_API_KEY?.trim() ?? "";
-  const from = process.env.EMAIL_FROM?.trim() ?? "";
-  const message = buildAccountEmail(input);
+  const host = process.env.SMTP_HOST?.trim() ?? "";
+  const portValue = Number(process.env.SMTP_PORT?.trim() || "587");
+  const port = Number.isInteger(portValue) && portValue > 0 ? portValue : 587;
+  const secure =
+    process.env.SMTP_SECURE?.trim().toLowerCase() === "true" || port === 465;
+  const user = process.env.SMTP_USER?.trim() ?? "";
+  const pass = process.env.SMTP_PASS?.trim() ?? "";
+  const from = process.env.SMTP_FROM?.trim() ?? user;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  const loginUrl = appUrl ? `${appUrl.replace(/\/$/, "")}/login` : "";
+
+  const message = buildAccountEmail({
+    fullName: input.fullName,
+    employeeNumber: input.employeeNumber,
+    smsSent: input.smsSent,
+    role: input.role,
+    loginUrl,
+  });
 
   try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [input.email],
-        subject: message.subject,
-        text: message.text,
-      }),
-      signal: AbortSignal.timeout(requestTimeoutMs),
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+      connectionTimeout: requestTimeoutMs,
+      greetingTimeout: requestTimeoutMs,
+      socketTimeout: requestTimeoutMs,
     });
-    if (!response.ok) {
-      return {
-        status: "failed",
-        detail: `Email delivery failed (provider status ${response.status}).`,
-      };
-    }
-    return { status: "sent", detail: "Email sent." };
+
+    await transporter.sendMail({
+      from,
+      to: input.email,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    });
+
+    return { status: "sent", detail: "Setup confirmation email sent via SMTP." };
   } catch {
-    return { status: "failed", detail: "The email provider could not be reached." };
+    return {
+      status: "failed",
+      detail:
+        "SMTP email delivery failed. Verify SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+    };
   }
 }
 
@@ -73,7 +92,10 @@ export async function deliverAccountSms(input: {
     return { status: "not_configured", detail: missingSmsConfigurationDetail() };
   }
   if (sent.status === "invalid_phone") {
-    return { status: "failed", detail: "The mobile number is not a valid Philippine mobile number." };
+    return {
+      status: "failed",
+      detail: "The mobile number is not a valid Philippine mobile number.",
+    };
   }
   if (sent.status !== "sent") {
     return {
@@ -81,12 +103,15 @@ export async function deliverAccountSms(input: {
       detail: sent.errorMessage || "SMS delivery failed.",
     };
   }
-  return { status: "sent", detail: "SMS accepted by the provider. Delivery is not confirmed until a callback." };
+  return {
+    status: "sent",
+    detail: "SMS accepted by the provider. Delivery is not confirmed until a callback.",
+  };
 }
 
 export type ConfiguredSmsResult = {
   status: "sent" | "failed" | "rejected" | "not_configured" | "invalid_phone";
-  provider: "twilio" | "semaphore" | null;
+  provider: SmsProvider | null;
   providerMessageId: string | null;
   errorMessage: string | null;
   retryable: boolean;
@@ -119,11 +144,17 @@ export async function sendConfiguredSms(input: {
 
   try {
     const response =
-      provider === "twilio"
-        ? await sendTwilio(e164, input.body)
-        : await sendSemaphore(e164, input.body);
+      provider === "unisms"
+        ? await sendUnisms(e164, input.body)
+        : provider === "twilio"
+          ? await sendTwilio(e164, input.body)
+          : await sendSemaphore(e164, input.body);
     const bodyText = await response.text();
-    const parsed: ProviderAttempt = parseProviderPayload(provider, response.status, bodyText);
+    const parsed: ProviderAttempt = parseProviderPayload(
+      provider,
+      response.status,
+      bodyText,
+    );
     return {
       status: parsed.outcome,
       provider,
@@ -137,9 +168,45 @@ export async function sendConfiguredSms(input: {
       provider,
       providerMessageId: null,
       errorMessage: "The SMS provider could not be reached.",
-      retryable: false,
+      retryable: true,
     };
   }
+}
+
+async function sendUnisms(phone: string, body: string): Promise<Response> {
+  const endpoint =
+    process.env.UNISMS_API_URL?.trim() || "https://unisms.apist.co/api/v1/messages";
+  if (!endpoint.startsWith("https://")) {
+    throw new Error("UNISMS_API_URL must use HTTPS.");
+  }
+  const apiKey = process.env.UNISMS_API_KEY?.trim() ?? "";
+  const sender = process.env.UNISMS_SENDER?.trim();
+  const authMode = process.env.UNISMS_AUTH_MODE?.trim().toLowerCase() || "bearer";
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  if (authMode === "x-api-key") {
+    headers["x-api-key"] = apiKey;
+  } else {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const payload: Record<string, string> = {
+    recipient: phone,
+    content: body,
+  };
+  if (sender) {
+    payload.sender_id = sender;
+  }
+
+  return fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
 }
 
 async function sendTwilio(phone: string, body: string): Promise<Response> {

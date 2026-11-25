@@ -285,6 +285,11 @@ async function readEvidence(
   if (!(photo instanceof File) || photo.size === 0) {
     return { error: "Capture an attendance photo before submitting." };
   }
+  if (photo.size < 64) {
+    return {
+      error: "The attendance photo is empty or corrupted. Retake it and submit again.",
+    };
+  }
   if (photo.size > MAX_EVIDENCE_BYTES) {
     return { error: "The attendance photo is too large. Retake it and submit again." };
   }

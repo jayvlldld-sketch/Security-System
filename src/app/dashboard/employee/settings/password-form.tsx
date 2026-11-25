@@ -5,6 +5,7 @@ import {
   changePassword,
   type PasswordState,
 } from "@/app/dashboard/employee/settings/actions";
+import { PasswordInput } from "@/components/password-input";
 
 const initialState: PasswordState = { error: null, success: null };
 
@@ -13,55 +14,57 @@ export function PasswordForm() {
 
   return (
     <form action={formAction} className="mt-5 max-w-md space-y-4">
-      <label className="block text-sm font-medium text-slate-700">
+      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
         Current password
-        <input
+        <PasswordInput
           autoComplete="current-password"
-          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-4 focus:ring-blue-100"
           name="current_password"
           required
-          type="password"
         />
       </label>
-      <label className="block text-sm font-medium text-slate-700">
+      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
         New password
-        <input
+        <PasswordInput
           autoComplete="new-password"
-          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-4 focus:ring-blue-100"
           minLength={6}
           name="new_password"
           required
-          type="password"
         />
       </label>
-      <label className="block text-sm font-medium text-slate-700">
+      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
         Confirm new password
-        <input
+        <PasswordInput
           autoComplete="new-password"
-          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-4 focus:ring-blue-100"
           minLength={6}
           name="confirm_password"
           required
-          type="password"
         />
       </label>
-      <p className="text-xs leading-5 text-slate-500">
+      <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
         Use at least 6 characters. This matches the default Supabase password
         length. The password is stored by Supabase Authentication, not in the
         personnel tables.
       </p>
       {state.error ? (
-        <p aria-live="polite" className="text-sm text-red-700" role="alert">
+        <p
+          aria-live="polite"
+          className="text-sm text-red-700 dark:text-red-400"
+          role="alert"
+        >
           {state.error}
         </p>
       ) : null}
       {state.success ? (
-        <p aria-live="polite" className="text-sm text-emerald-700" role="status">
+        <p
+          aria-live="polite"
+          className="text-sm text-emerald-700 dark:text-emerald-400"
+          role="status"
+        >
           {state.success}
         </p>
       ) : null}
       <button
-        className="rounded-lg bg-blue-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+        className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
         disabled={pending}
         type="submit"
       >

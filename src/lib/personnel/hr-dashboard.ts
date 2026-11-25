@@ -52,11 +52,12 @@ export async function getHrDashboardData(): Promise<HrDashboardData> {
     throw new Error(`Unable to load duty shifts: ${shiftsResult.error.message}`);
   }
 
-  const supervisors = staffResult.data.filter(
-    (staffMember) => staffMember.role === "supervisor" && staffMember.is_active,
+  const allSupervisors = staffResult.data.filter(
+    (staffMember) => staffMember.role === "supervisor",
   );
+  const supervisors = allSupervisors.filter((staffMember) => staffMember.is_active);
   const supervisorNames = new Map(
-    supervisors.map((supervisor) => [
+    allSupervisors.map((supervisor) => [
       supervisor.id,
       `${supervisor.first_name} ${supervisor.last_name}`.trim() || supervisor.email,
     ]),

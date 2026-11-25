@@ -38,12 +38,14 @@ describe("employee numbers", () => {
 });
 
 describe("account notices", () => {
-  it("keeps the password out of email and HR messages", () => {
+  it("keeps the password out of SMTP email and HR messages", () => {
     const password = "temp-secret-value";
     const email = buildAccountEmail({
       fullName: "Ada Lovelace",
       employeeNumber: "GGF-482731",
       smsSent: true,
+      role: "employee",
+      loginUrl: "https://example.com/login",
     });
     const sms = buildAccountSms({
       employeeNumber: "GGF-482731",
@@ -58,27 +60,41 @@ describe("account notices", () => {
     assert.equal(email.subject, "Your GLOBAL GROUND FORCE Account Has Been Created");
     assert.match(email.text, /Ada Lovelace/);
     assert.match(email.text, /GGF-482731/);
-    assert.match(email.text, /sent separately via SMS/);
+    assert.match(email.text, /UniSMS/);
+    assert.match(email.html, /Account Setup Confirmation/);
     assert.equal(email.text.includes(password), false);
+    assert.equal(email.html.includes(password), false);
     assert.match(sms, /GGF-482731/);
     assert.match(sms, new RegExp(password));
     assert.equal(created.includes(password), false);
-    assert.match(created, /not shown here/);
     assert.equal(warning?.includes(password), false);
-    assert.match(buildAccountEmail({
-      fullName: "Ada Lovelace",
-      employeeNumber: "GGF-482731",
-      smsSent: false,
-    }).text, /were not sent by SMS/);
+    assert.match(
+      buildAccountEmail({
+        fullName: "Ada Lovelace",
+        employeeNumber: "GGF-482731",
+        smsSent: false,
+      }).text,
+      /could not be sent via SMS/,
+    );
   });
 
-  it("normalizes phone numbers and reports missing providers", () => {
+  it("normalizes phone numbers and detects SMTP and UniSMS configuration", () => {
     assert.equal(normalizePhone("0917 123 4567"), "09171234567");
     assert.equal(normalizePhone("123"), null);
     assert.equal(toE164("09171234567"), "+639171234567");
     assert.equal(emailProviderConfigured({}), false);
+    assert.equal(
+      emailProviderConfigured({
+        SMTP_HOST: "smtp.gmail.com",
+        SMTP_USER: "hr@example.com",
+        SMTP_PASS: "app-pass",
+        SMTP_FROM: "hr@example.com",
+      }),
+      true,
+    );
     assert.equal(smsProviderName({}), null);
-    assert.match(missingSmsConfigurationDetail(), /TWILIO_ACCOUNT_SID/);
+    assert.equal(smsProviderName({ UNISMS_API_KEY: "test-key" }), "unisms");
+    assert.match(missingSmsConfigurationDetail(), /UNISMS_API_KEY/);
     assert.equal(mustChangePassword({ must_change_password: true }), true);
     assert.equal(mustChangePassword({}), false);
   });

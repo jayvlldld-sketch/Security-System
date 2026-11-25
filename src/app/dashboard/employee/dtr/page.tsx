@@ -3,14 +3,16 @@ import Link from "next/link";
 import { AttendanceCapture } from "@/components/attendance-capture";
 import { AttendanceHistory } from "@/components/attendance-history";
 import { DashboardPlaceholder } from "@/components/dashboard-placeholder";
+import { DtrSheet } from "@/components/dtr-sheet";
 import { requireRole } from "@/lib/auth/profile";
-import { manilaRange } from "@/lib/attendance/policy";
+import { manilaDateKey, manilaRange } from "@/lib/attendance/policy";
 import { AttendanceSummary } from "@/components/attendance-summary";
 import { loadAttendanceReport } from "@/lib/attendance/report-data";
 import {
   getDutyContext,
   getOwnAttendanceState,
   listOwnAttendance,
+  listOwnMonthAttendance,
   readAttendanceFilters,
 } from "@/lib/attendance/queries";
 
@@ -46,57 +48,39 @@ export default async function EmployeeDtrPage({
     month: manilaRange("month"),
   };
 
+  const monthKey = resolveMonthKey(params.month);
+  const monthBounds = monthRange(monthKey);
+  const monthRecords = await listOwnMonthAttendance(
+    profile.id,
+    monthBounds.from,
+    monthBounds.to,
+  );
+  const fullName = [profile.first_name, profile.last_name].filter(Boolean).join(" ");
+  const postAssignment = duty
+    ? [duty.postName, duty.locationName].filter(Boolean).join(" — ")
+    : "Not assigned";
+
   return (
     <DashboardPlaceholder profile={profile} role="employee">
-      <section aria-labelledby="dtr-heading">
-        <h2 className="text-lg font-semibold text-slate-900" id="dtr-heading">
-          Daily time record
-        </h2>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-          Times below are Philippine time (PHT). A missing Time Out stays blank.
-          It is not filled in automatically.
+      <p className="max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400 print:hidden">
+        Times are Philippine time (PHT). A recorded Time In or Time Out is placed
+        under AM or PM by its own clock time. A missing Time Out stays blank — it is
+        not filled in automatically.
+      </p>
+
+      <DtrSheet
+        employeeNumber={profile.employee_number}
+        fullName={fullName}
+        monthKey={monthKey}
+        postAssignment={postAssignment}
+        records={monthRecords.records}
+      />
+
+      {monthRecords.schemaReady ? null : (
+        <p className="mt-4 text-sm text-amber-800 print:hidden" role="status">
+          The Daily Time Record is unavailable until supabase/schema.sql is applied.
         </p>
-        <dl className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="Duty post" value={duty?.postName ?? "Not assigned"} />
-          <Field
-            label="Duty location"
-            value={
-              duty
-                ? [duty.locationName, duty.locationAddress].filter(Boolean).join(" · ")
-                : "Not assigned"
-            }
-          />
-          <Field
-            label="Shift"
-            value={
-              duty
-                ? `${duty.shiftName} (${duty.shiftStart.slice(0, 5)}–${duty.shiftEnd.slice(0, 5)})`
-                : "Not assigned"
-            }
-          />
-          <Field label="Attendance date" value={ranges.today.from} />
-          <Field label="Time In" value={state.today?.timeInLabel ?? "Not recorded"} />
-          <Field label="Time Out" value={state.today?.timeOutLabel ?? "Not recorded"} />
-          <Field
-            label="Verification"
-            value={state.today?.timeInVerification ?? "Not recorded"}
-          />
-          <Field
-            label="Today"
-            value={
-              state.today
-                ? state.today.status === "open"
-                  ? "On duty, missing Time Out"
-                  : "Completed"
-                : "No record"
-            }
-          />
-          <Field
-            label="Geofence"
-            value={duty?.radiusMeters ? `${duty.radiusMeters} m configured` : "Not configured"}
-          />
-        </dl>
-      </section>
+      )}
 
       <AttendanceSummary basePath="/dashboard/employee/dtr" personal view={report} />
 
@@ -174,13 +158,21 @@ export default async function EmployeeDtrPage({
   );
 }
 
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-slate-200 p-4">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className="mt-1 text-sm font-medium text-slate-900">{value}</dd>
-    </div>
-  );
+function resolveMonthKey(raw: string | string[] | undefined): string {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+    return value;
+  }
+  return manilaDateKey(new Date()).slice(0, 7);
+}
+
+function monthRange(monthKey: string): { from: string; to: string } {
+  const [year, month] = monthKey.split("-").map(Number);
+  const lastDay = new Date(year, month, 0).getDate();
+  return {
+    from: `${monthKey}-01`,
+    to: `${monthKey}-${String(lastDay).padStart(2, "0")}`,
+  };
 }
 
 function rangeHref(range: { from: string; to: string }): string {

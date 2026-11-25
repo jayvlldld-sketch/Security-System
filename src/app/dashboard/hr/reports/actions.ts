@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/profile";
 import { validateRankingWeights } from "@/lib/reports/model";
+import { recordAudit } from "@/lib/security/audit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export type RankingActionState = { error: string | null; success: string | null };
@@ -38,10 +39,30 @@ export async function saveRankingWeights(
       updated_at: new Date().toISOString(),
     });
     if (error) {
-      return { error: "Ranking settings are unavailable until the Phase 8 migration is applied.", success: null };
+      return {
+        error: "Ranking settings are unavailable until supabase/schema.sql is applied.",
+        success: null,
+      };
     }
+    await recordAudit({
+      actorId: profile.id,
+      actionType: "ranking_weights.saved",
+      recordType: "performance_ranking_settings",
+      recordId: "1",
+      summary: approve
+        ? "HR saved and approved performance ranking weights."
+        : "HR saved performance ranking weights (unapproved).",
+      changes: {
+        assessmentWeight: String(assessment ?? ""),
+        attendanceWeight: String(attendance ?? ""),
+        approved: String(approve),
+      },
+    });
   } catch {
-    return { error: "Ranking settings need SUPABASE_SERVICE_ROLE_KEY on the server.", success: null };
+    return {
+      error: "Ranking settings need SUPABASE_SERVICE_ROLE_KEY on the server.",
+      success: null,
+    };
   }
   revalidatePath("/dashboard/hr/reports");
   return {

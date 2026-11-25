@@ -1,8 +1,10 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { mustChangePassword } from "@/lib/auth/password-requirement";
 import { dashboardPath, isUserRole } from "@/lib/auth/roles";
+import { consumeRateLimit } from "@/lib/security/access";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type LoginState = {
@@ -25,9 +27,19 @@ export async function signIn(
     return { error: "Enter your email address and password." };
   }
 
+  const normalizedEmail = email.trim().toLowerCase();
+  const headerStore = await headers();
+  const forwardedFor = headerStore.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  if (
+    !consumeRateLimit(`login:${normalizedEmail}`, 8, 10 * 60 * 1000) ||
+    !consumeRateLimit(`login-ip:${forwardedFor}`, 25, 10 * 60 * 1000)
+  ) {
+    return { error: "Too many sign-in attempts. Wait a few minutes and try again." };
+  }
+
   const supabase = await createSupabaseServerClient();
   const { error: signInError } = await supabase.auth.signInWithPassword({
-    email: email.trim(),
+    email: normalizedEmail,
     password,
   });
 

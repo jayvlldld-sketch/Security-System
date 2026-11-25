@@ -823,12 +823,23 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((end - start) / 86_400_000);
 }
 
+function safeSpreadsheetValue(value: string): string {
+  const clean = value.replace(/\u0000/g, "");
+  return /^[=+\-@\t\r]/.test(clean) ? `'${clean}` : clean;
+}
+
 function csvRow(values: string[]): string {
-  return values.map((value) => `"${value.replace(/"/g, '""')}"`).join(",");
+  return values
+    .map((value) => `"${safeSpreadsheetValue(value).replace(/"/g, '""')}"`)
+    .join(",");
 }
 
 function xmlEscape(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return safeSpreadsheetValue(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function wrapPdfLine(value: string): string[] {

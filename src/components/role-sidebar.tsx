@@ -48,12 +48,12 @@ function SidebarIcon({ name }: { name: SidebarIconName | "logout" }) {
   return (
     <svg
       aria-hidden="true"
-      className="h-5 w-5 shrink-0"
+      className="h-4.5 w-4.5 shrink-0"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
       strokeLinejoin="round"
-      strokeWidth="1.7"
+      strokeWidth="1.75"
       viewBox="0 0 24 24"
     >
       <path d={iconPaths[name]} />
@@ -79,12 +79,11 @@ export function RoleSidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="md:h-dvh md:overflow-hidden">
-
+    <div className="min-h-dvh bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:h-dvh md:overflow-hidden">
       {mobileOpen ? (
         <button
           aria-label={`Close ${navigationLabel.toLowerCase()}`}
-          className="fixed inset-0 z-40 bg-slate-950/50 md:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[1px] md:hidden"
           onClick={() => setMobileOpen(false)}
           type="button"
         />
@@ -92,17 +91,30 @@ export function RoleSidebar({
 
       <aside
         aria-label={navigationLabel}
-        className={`print:hidden ${mobileOpen ? "z-50 flex w-72" : "hidden"} fixed top-0 left-0 h-dvh flex-col overflow-hidden bg-slate-950 p-4 text-slate-100 shadow-lg md:z-30 md:flex ${collapsed ? "md:w-20" : "md:w-64"}`}
+        className={`print:hidden ${
+          mobileOpen ? "z-50 flex w-72" : "hidden"
+        } fixed top-0 left-0 h-dvh flex-col overflow-hidden border-r border-slate-800 bg-slate-900 p-4 text-slate-100 shadow-xl transition-[width] duration-150 dark:border-slate-800 dark:bg-slate-900 md:z-30 md:flex ${
+          collapsed ? "md:w-[76px]" : "md:w-64"
+        }`}
         id={menuId}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-4">
-          <div className={collapsed ? "md:sr-only" : ""}>
-            <p className="text-lg font-bold tracking-wide text-white">GGF</p>
-            <p className="mt-0.5 text-xs text-slate-300">Security Personnel</p>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-4">
+          <div
+            className={`flex items-center gap-2.5 ${
+              collapsed ? "md:w-full md:justify-center" : ""
+            }`}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold tracking-wider text-white">
+              GGF
+            </span>
+            <div className={collapsed ? "md:sr-only" : ""}>
+              <p className="text-sm font-bold tracking-wide text-white">GGF SAMS</p>
+              <p className="text-[11px] text-slate-400">Security Operations</p>
+            </div>
           </div>
           <button
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="hidden rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:inline-flex"
+            className="hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:inline-flex"
             onClick={() => setCollapsed((value) => !value)}
             type="button"
           >
@@ -110,7 +122,7 @@ export function RoleSidebar({
           </button>
           <button
             aria-label={`Close ${navigationLabel.toLowerCase()}`}
-            className="rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:hidden"
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:hidden"
             onClick={() => setMobileOpen(false)}
             type="button"
           >
@@ -118,18 +130,22 @@ export function RoleSidebar({
           </button>
         </div>
 
-        <nav aria-label={pagesLabel} className="mt-5 min-h-0 flex-1 space-y-1 overflow-y-auto">
+        <nav aria-label={pagesLabel} className="mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto">
           {items.map((item) => {
-            const isActive = !item.href.includes("#") && pathname === item.href;
+            const isActive =
+              !item.href.includes("#") &&
+              (pathname === item.href ||
+                (item.href.split("/").length > 3 &&
+                  pathname.startsWith(`${item.href}/`)));
 
             return (
               <Link
                 aria-current={isActive ? "page" : undefined}
                 className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
                   isActive
-                    ? "bg-blue-700 text-white shadow-sm"
-                    : "text-slate-300 hover:bg-white/10 hover:text-white"
-                }`}
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                } ${collapsed ? "md:justify-center md:px-2" : ""}`}
                 href={item.href}
                 key={item.label}
                 onClick={() => setMobileOpen(false)}
@@ -142,45 +158,67 @@ export function RoleSidebar({
           })}
         </nav>
 
-        <form action={signOut} className="shrink-0 border-t border-white/10 pt-3">
+        <form action={signOut} className="shrink-0 border-t border-slate-800 pt-3">
           <button
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            title="Log out"
+            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+              collapsed ? "md:justify-center md:px-2" : ""
+            }`}
+            title="Sign out"
             type="submit"
           >
             <SidebarIcon name="logout" />
-            <span className={collapsed ? "md:sr-only" : ""}>Logout</span>
+            <span className={collapsed ? "md:sr-only" : ""}>Sign out</span>
           </button>
         </form>
       </aside>
+
       <div
-        className={`flex min-h-dvh flex-col print:pl-0 md:h-dvh md:overflow-hidden ${collapsed ? "md:pl-20" : "md:pl-64"}`}
+        className={`flex min-h-dvh flex-col print:pl-0 md:h-dvh md:overflow-hidden ${
+          collapsed ? "md:pl-[76px]" : "md:pl-64"
+        }`}
       >
-        <header className="shrink-0 border-b border-slate-200 bg-white print:hidden">
-          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-            <Link className="text-sm font-bold tracking-tight text-blue-950" href="/">
-              GGF <span className="font-medium text-slate-500">/ Security Personnel</span>
-            </Link>
-            <DashboardHeader />
-          </div>
-        </header>
-        <div className="min-w-0 flex-1 md:overflow-y-auto">
-          <div className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
-            <div className="print-hidden mb-4 flex items-center justify-between md:hidden">
-              <span className="text-sm font-semibold text-slate-700">{navigationLabel}</span>
+        <header className="sticky top-0 z-20 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 print:hidden">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-8">
+            <div className="flex items-center gap-3">
               <button
                 aria-controls={menuId}
                 aria-expanded={mobileOpen}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
+                aria-label="Open menu"
+                className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 md:hidden"
                 onClick={() => setMobileOpen((open) => !open)}
                 type="button"
               >
-                {mobileOpen ? "Close menu" : "Open menu"}
+                <svg
+                  aria-hidden="true"
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeWidth="1.8"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
               </button>
+              <Link
+                className="text-sm font-bold tracking-tight text-slate-900 dark:text-white"
+                href="/"
+              >
+                Global Ground Force{" "}
+                <span className="hidden font-normal text-slate-500 dark:text-slate-400 sm:inline">
+                  / Personnel Assessment
+                </span>
+              </Link>
             </div>
+            <DashboardHeader />
+          </div>
+        </header>
+
+        <main className="min-w-0 flex-1 md:overflow-y-auto">
+          <div className="mx-auto max-w-7xl px-4 py-6 sm:px-8 sm:py-8">
             {children}
           </div>
-        </div>
+        </main>
       </div>
     </div>
   );

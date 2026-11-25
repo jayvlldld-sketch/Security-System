@@ -2,8 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/profile";
-import { retrySmsNotification, runEvaluationReminders } from "@/lib/notifications/sms-dispatch";
+import {
+  retrySmsNotification,
+  runEvaluationReminders,
+} from "@/lib/notifications/sms-dispatch";
 import { validateReminderInterval } from "@/lib/notifications/sms-policy";
+import { recordAudit } from "@/lib/security/audit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export type SmsActionState = { error: string | null; success: string | null };
@@ -27,13 +31,30 @@ export async function saveSmsReminderInterval(
       updated_at: new Date().toISOString(),
     });
     if (error) {
-      return { error: "SMS settings are unavailable until the Phase 7 migration is applied.", success: null };
+      return {
+        error: "SMS settings are unavailable until supabase/schema.sql is applied.",
+        success: null,
+      };
     }
+    await recordAudit({
+      actorId: profile.id,
+      actionType: "sms_settings.saved",
+      recordType: "sms_settings",
+      recordId: "1",
+      summary: "HR updated SMS reminder interval.",
+      changes: { reminderIntervalDays: String(interval) },
+    });
   } catch {
-    return { error: "SMS settings need SUPABASE_SERVICE_ROLE_KEY on the server.", success: null };
+    return {
+      error: "SMS settings need SUPABASE_SERVICE_ROLE_KEY on the server.",
+      success: null,
+    };
   }
   revalidatePath("/dashboard/hr/sms");
-  return { error: null, success: "Reminder interval saved. No reminder is sent until the scheduled check runs." };
+  return {
+    error: null,
+    success: "Reminder interval saved. No reminder is sent until the scheduled check runs.",
+  };
 }
 
 export async function runSmsReminderCheck(

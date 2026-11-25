@@ -11,8 +11,12 @@ export async function POST(request: Request) {
   const token = url.searchParams.get("token") ?? "";
   const raw = await request.text();
   const contentType = request.headers.get("content-type") ?? "";
-  const params = contentType.includes("application/json") ? {} : Object.fromEntries(new URLSearchParams(raw));
-  const secretAccepted = Boolean(secret) && (secretsMatch(headerSecret, secret) || secretsMatch(token, secret));
+  const params = contentType.includes("application/json")
+    ? {}
+    : Object.fromEntries(new URLSearchParams(raw));
+  const secretAccepted =
+    Boolean(secret) &&
+    (secretsMatch(headerSecret, secret) || secretsMatch(token, secret));
   const twilioAccepted = twilioSignatureValid({
     url: request.url,
     params,
@@ -24,13 +28,29 @@ export async function POST(request: Request) {
   }
 
   const payload = contentType.includes("application/json") ? parseJson(raw) : params;
-  const providerMessageId = readField(payload, ["MessageSid", "message_id", "providerMessageId", "sid"]);
-  const status = webhookStatus(readField(payload, ["MessageStatus", "status", "delivery_status"]));
+  const nested =
+    payload.data && typeof payload.data === "object" && !Array.isArray(payload.data)
+      ? (payload.data as Record<string, unknown>)
+      : {};
+  const providerMessageId =
+    readField(payload, ["MessageSid", "message_id", "providerMessageId", "sid", "id"]) ||
+    readField(nested, ["id", "message_id", "messageId"]);
+  const status = webhookStatus(
+    readField(payload, ["MessageStatus", "status", "delivery_status"]) ||
+      readField(nested, ["status", "delivery_status"]),
+  );
   if (!providerMessageId || !status) {
     return Response.json({ updated: false }, { status: 202 });
   }
-  const provider = twilioAccepted && !secretAccepted ? "twilio" : readField(payload, ["provider"]) || null;
-  const result = await applyProviderDeliveryUpdate({ providerMessageId, status, provider });
+  const provider =
+    twilioAccepted && !secretAccepted
+      ? "twilio"
+      : readField(payload, ["provider"]) || null;
+  const result = await applyProviderDeliveryUpdate({
+    providerMessageId,
+    status,
+    provider,
+  });
   return Response.json(result);
 }
 
@@ -54,15 +74,22 @@ function parseJson(value: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(value) as unknown;
     if (Array.isArray(parsed)) {
-      return parsed[0] && typeof parsed[0] === "object" ? parsed[0] as Record<string, unknown> : {};
+      return parsed[0] && typeof parsed[0] === "object"
+        ? (parsed[0] as Record<string, unknown>)
+        : {};
     }
-    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
 }
 
-function readField(payload: Record<string, unknown> | Record<string, string>, names: string[]): string {
+function readField(
+  payload: Record<string, unknown> | Record<string, string>,
+  names: string[],
+): string {
   for (const name of names) {
     const value = payload[name];
     if (typeof value === "string" && value.trim()) {

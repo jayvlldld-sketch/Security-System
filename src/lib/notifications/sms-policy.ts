@@ -29,6 +29,7 @@ export type SmsNotificationType = (typeof SMS_NOTIFICATION_TYPES)[number];
 export type SmsDeliveryStatus = (typeof SMS_DELIVERY_STATUSES)[number];
 export type SmsRole = "hr" | "supervisor" | "employee";
 export type ReminderKind = "due_soon" | "due" | "overdue";
+export type SmsProvider = "unisms" | "twilio" | "semaphore";
 
 export type PlannedSms = {
   idempotencyKey: string;
@@ -78,7 +79,7 @@ export function philippineMobileE164(phone: string | null | undefined): string |
   return /^639\d{9}$/.test(normalized) ? `+${normalized}` : null;
 }
 
-export function providerPhone(e164: string, provider: "twilio" | "semaphore"): string {
+export function providerPhone(e164: string, provider: SmsProvider): string {
   return provider === "semaphore" ? e164.replace(/^\+/, "") : e164;
 }
 
@@ -134,7 +135,10 @@ export function reminderKindFor(input: {
   ) {
     return null;
   }
-  if (input.workflowStatus !== "scheduled" && input.workflowStatus !== "returned_for_correction") {
+  if (
+    input.workflowStatus !== "scheduled" &&
+    input.workflowStatus !== "returned_for_correction"
+  ) {
     return null;
   }
   const status = displayStatus({
@@ -238,7 +242,10 @@ export function planSubmissionSms(input: {
     recipientPhone: person.phone,
     employeeId: input.employeeId,
     relatedRecordId: input.assessmentId,
-    message: person.id === "none" ? limitSms(`${message} No active HR phone is available.`) : message,
+    message:
+      person.id === "none"
+        ? limitSms(`${message} No active HR phone is available.`)
+        : message,
   }));
 }
 
@@ -383,7 +390,11 @@ export function canRetrySms(input: {
   if (input.attemptCount >= MAX_SMS_ATTEMPTS) {
     return false;
   }
-  return input.status === "failed" || input.status === "rejected" || input.status === "not_configured";
+  return (
+    input.status === "failed" ||
+    input.status === "rejected" ||
+    input.status === "not_configured"
+  );
 }
 
 export function webhookStatus(value: string): SmsDeliveryStatus | null {
@@ -417,7 +428,7 @@ export function canApplyDeliveryStatus(
 }
 
 export function parseProviderPayload(
-  provider: "twilio" | "semaphore",
+  provider: SmsProvider,
   httpStatus: number,
   bodyText: string,
 ): ProviderAttempt {
@@ -425,7 +436,19 @@ export function parseProviderPayload(
   const parsed = parseJson(bodyText);
   const providerMessageId = readMessageId(provider, parsed);
   const providerError = readProviderError(parsed) || body;
-  if (httpStatus >= 200 && httpStatus < 300) {
+
+  const logicalFailure =
+    provider === "unisms" &&
+    parsed &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    ((parsed as Record<string, unknown>).success === false ||
+      (typeof (parsed as Record<string, unknown>).code === "string" &&
+        !["0", "200", "201", "OK"].includes(
+          String((parsed as Record<string, unknown>).code).toUpperCase(),
+        )));
+
+  if (httpStatus >= 200 && httpStatus < 300 && !logicalFailure) {
     return {
       outcome: "sent",
       providerMessageId,
@@ -448,19 +471,35 @@ function isRejected(httpStatus: number, errorText: string): boolean {
     httpStatus === 401 ||
     httpStatus === 403 ||
     httpStatus === 402 ||
-    /credit|insufficient|balance|invalid number|not a valid phone|authenticate/.test(lower)
+    /credit|insufficient|balance|invalid number|not a valid phone|authenticate|unauthorized/.test(
+      lower,
+    )
   );
 }
 
-function readMessageId(
-  provider: "twilio" | "semaphore",
-  parsed: unknown,
-): string | null {
+function readMessageId(provider: SmsProvider, parsed: unknown): string | null {
   const record = firstRecord(parsed);
   if (!record) {
     return null;
   }
-  const value = provider === "twilio" ? record.sid : record.message_id ?? record.messageId;
+  if (provider === "twilio") {
+    return record.sid ? String(record.sid).slice(0, 120) : null;
+  }
+  if (provider === "semaphore") {
+    const value = record.message_id ?? record.messageId;
+    return value == null || value === "" ? null : String(value).slice(0, 120);
+  }
+  const nested =
+    record.data && typeof record.data === "object" && !Array.isArray(record.data)
+      ? (record.data as Record<string, unknown>)
+      : null;
+  const value =
+    record.id ??
+    record.message_id ??
+    record.messageId ??
+    nested?.id ??
+    nested?.message_id ??
+    nested?.messageId;
   return value == null || value === "" ? null : String(value).slice(0, 120);
 }
 
@@ -495,6 +534,7 @@ export function safeProviderText(value: string): string {
   return value
     .replace(/apikey=[^&\s]+/gi, "apikey=redacted")
     .replace(/authorization:\s*\S+/gi, "authorization: redacted")
+    .replace(/x-api-key:\s*\S+/gi, "x-api-key: redacted")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 180);

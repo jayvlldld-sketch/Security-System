@@ -23,6 +23,7 @@ import {
   validateStaffInvite,
 } from "@/lib/personnel/staff-invite";
 import { deliverAccountEmail } from "@/lib/notifications/deliver";
+import { philippineMobileE164 } from "@/lib/notifications/sms-policy";
 import { consumeRateLimit } from "@/lib/security/access";
 import { recordAudit } from "@/lib/security/audit";
 import {
@@ -34,6 +35,8 @@ export type ActionState = {
   error: string | null;
   success: string | null;
   warning?: string | null;
+  temporaryPassword?: string | null;
+  createdEmail?: string | null;
 };
 
 const uuidPattern =
@@ -64,16 +67,20 @@ function isNoticeStatus(value: string | null): value is NoticeStatus {
   return value === "sent" || value === "failed" || value === "not_configured";
 }
 
-async function invalidateUndeliveredPassword(
-  userId: string,
-  appMetadata: Record<string, unknown>,
-): Promise<string | null> {
-  const admin = createSupabaseAdminClient();
-  const { error } = await admin.auth.admin.updateUserById(userId, {
-    password: randomBytes(9).toString("base64url"),
-    app_metadata: { ...appMetadata, must_change_password: true },
-  });
-  return error ? "The undelivered temporary password could not be invalidated." : null;
+function getSafeAdmin():
+  | { admin: ReturnType<typeof createSupabaseAdminClient>; error: null }
+  | { admin: null; error: string } {
+  try {
+    return { admin: createSupabaseAdminClient(), error: null };
+  } catch (err) {
+    return {
+      admin: null,
+      error:
+        err instanceof Error
+          ? err.message
+          : "SUPABASE_SERVICE_ROLE_KEY is missing on the server.",
+    };
+  }
 }
 
 export async function createStaffAccount(
@@ -103,12 +110,21 @@ export async function createStaffAccount(
   if (validationError || !isStaffInviteRole(role)) {
     return failed(validationError ?? "Choose Employee or Supervisor.");
   }
+
   const normalizedPhone = normalizePhone(phone);
-  if (!normalizedPhone) {
-    return failed("Enter a valid mobile number with 10 to 15 digits.");
+  const phE164 = philippineMobileE164(phone);
+  if (!normalizedPhone || !phE164) {
+    return failed(
+      "Enter a valid Philippine mobile number (e.g. 09171234567 or +639171234567).",
+    );
   }
 
-  const admin = createSupabaseAdminClient();
+  const adminResult = getSafeAdmin();
+  if (!adminResult.admin) {
+    return failed(adminResult.error);
+  }
+  const admin = adminResult.admin;
+
   const { data: existingEmails, error: emailLookupError } = await admin
     .from("profiles")
     .select("id")
@@ -146,59 +162,66 @@ export async function createStaffAccount(
   const createdUserId = data.user.id;
   let employeeNumber = "";
   try {
-    employeeNumber = await assignUniqueEmployeeNumber(async (candidate) => {
-      const { error: profileError } = await admin.from("profiles").upsert(
-        {
-          id: createdUserId,
-          email: data.user.email?.toLowerCase() || email,
-          role,
-          first_name: firstName,
-          middle_name: middleName || null,
-          last_name: lastName,
-          employee_number: candidate,
-          phone: normalizedPhone,
-          is_active: true,
-        },
-        { onConflict: "id" },
-      );
-      if (!profileError) {
-        return "ok";
-      }
-      if (profileError.code === "23505") {
-        return "collision";
-      }
-      throw new Error(profileError.message);
-    }, (exclusiveMax) => randomInt(exclusiveMax));
+    employeeNumber = await assignUniqueEmployeeNumber(
+      async (candidate) => {
+        const { error: profileError } = await admin.from("profiles").upsert(
+          {
+            id: createdUserId,
+            email: data.user.email?.toLowerCase() || email,
+            role,
+            first_name: firstName,
+            middle_name: middleName || null,
+            last_name: lastName,
+            employee_number: candidate,
+            phone: phE164,
+            is_active: true,
+          },
+          { onConflict: "id" },
+        );
+        if (!profileError) {
+          return "ok";
+        }
+        const detail = `${profileError.message} ${profileError.details ?? ""}`;
+        if (profileError.code === "23505" && /employee_number/i.test(detail)) {
+          return "collision";
+        }
+        throw new Error(profileError.message);
+      },
+      (exclusiveMax) => randomInt(exclusiveMax),
+    );
   } catch (profileError) {
     const message =
-      profileError instanceof Error ? profileError.message : "The profile could not be saved.";
+      profileError instanceof Error
+        ? profileError.message
+        : "The profile could not be saved.";
     const { error: rollbackError } = await admin.auth.admin.deleteUser(createdUserId);
     if (rollbackError) {
       return failed(
         `The account was created, but the profile could not be saved and the Auth account could not be removed: ${message}`,
       );
     }
-    return failed(`The profile could not be saved, so the account was removed: ${message}`);
+    return failed(
+      `The profile could not be saved, so the Auth account was rolled back: ${message}`,
+    );
   }
 
   const smsNotice = await sendAccountSetupSms({
     userId: createdUserId,
-    phone: normalizedPhone,
+    phone: phE164,
     employeeNumber,
     temporaryPassword,
     role,
     retry: false,
   });
-  const invalidationWarning =
-    smsNotice.status === "failed"
-      ? await invalidateUndeliveredPassword(createdUserId, { must_change_password: true })
-      : null;
+
   const emailNotice = await deliverAccountEmail({
     email,
     fullName: fullStaffName([firstName, middleName, lastName]),
     employeeNumber,
     smsSent: smsNotice.status === "sent",
+    role,
   });
+
   const { error: noticeError } = await admin
     .from("profiles")
     .update({
@@ -206,10 +229,12 @@ export async function createStaffAccount(
       sms_notice_status: smsNotice.status,
     })
     .eq("id", createdUserId);
+
   const warning = [
     noticeWarning(emailNotice, smsNotice),
-    invalidationWarning,
-    noticeError ? "Delivery status could not be saved. The account was still created." : null,
+    noticeError
+      ? "Delivery status could not be saved. The account was still created."
+      : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -220,14 +245,34 @@ export async function createStaffAccount(
     recordType: "profile",
     recordId: createdUserId,
     summary: `Created ${role} account ${employeeNumber}.`,
-    changes: { role, employeeNumber, email },
+    changes: {
+      role,
+      employeeNumber,
+      email,
+      emailStatus: emailNotice.status,
+      smsStatus: smsNotice.status,
+    },
   });
+
   revalidatePath("/dashboard/hr", "layout");
   const created = accountCreatedMessage(role, email, employeeNumber);
+  const showFallbackPassword = smsNotice.status !== "sent";
+
   if (warning) {
-    return { error: null, success: null, warning: `${created} ${warning}` };
+    return {
+      error: null,
+      success: null,
+      warning: `${created} ${warning}`,
+      temporaryPassword: showFallbackPassword ? temporaryPassword : null,
+      createdEmail: showFallbackPassword ? email : null,
+    };
   }
-  return succeeded(created);
+  return {
+    error: null,
+    success: `${created} Setup confirmation email and UniSMS credentials have been dispatched.`,
+    temporaryPassword: null,
+    createdEmail: null,
+  };
 }
 
 export async function retryStaffNotices(
@@ -241,7 +286,12 @@ export async function retryStaffNotices(
     return failed("The selected staff account is invalid.");
   }
 
-  const admin = createSupabaseAdminClient();
+  const adminResult = getSafeAdmin();
+  if (!adminResult.admin) {
+    return failed(adminResult.error);
+  }
+  const admin = adminResult.admin;
+
   const { data: profile, error: profileError } = await admin
     .from("profiles")
     .select(
@@ -262,14 +312,18 @@ export async function retryStaffNotices(
 
   const emailNeeds =
     profile.email_notice_status === "failed" ||
-    profile.email_notice_status === "not_configured";
+    profile.email_notice_status === "not_configured" ||
+    profile.email_notice_status == null;
   let smsNeeds =
     profile.sms_notice_status === "failed" ||
-    profile.sms_notice_status === "not_configured";
+    profile.sms_notice_status === "not_configured" ||
+    profile.sms_notice_status == null;
   let smsNotice: NoticeResult = {
     status: isNoticeStatus(profile.sms_notice_status) ? profile.sms_notice_status : "failed",
     detail: "SMS was not retried.",
   };
+  let regeneratedPassword: string | null = null;
+
   if (smsNeeds && (await accountSetupAlreadySent(profile.id))) {
     await admin.from("profiles").update({ sms_notice_status: "sent" }).eq("id", profile.id);
     smsNeeds = false;
@@ -288,10 +342,12 @@ export async function retryStaffNotices(
       smsNotice = {
         status: "not_configured",
         detail:
-          "SMS is not configured. Set server-only TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM, or SEMAPHORE_API_KEY.",
+          "SMS is not configured. Set server-only UNISMS_API_KEY (or Twilio/Semaphore).",
       };
     } else {
-      const { data: authUser, error: authError } = await admin.auth.admin.getUserById(profile.id);
+      const { data: authUser, error: authError } = await admin.auth.admin.getUserById(
+        profile.id,
+      );
       if (authError || !authUser.user) {
         return failed("The authentication account was not found. No new password was sent.");
       }
@@ -315,16 +371,7 @@ export async function retryStaffNotices(
         retry: true,
       });
       if (smsNotice.status !== "sent") {
-        const invalidationWarning = await invalidateUndeliveredPassword(
-          profile.id,
-          authUser.user.app_metadata,
-        );
-        if (invalidationWarning) {
-          smsNotice = {
-            status: "failed",
-            detail: `${smsNotice.detail} ${invalidationWarning}`,
-          };
-        }
+        regeneratedPassword = temporaryPassword;
       }
     }
   }
@@ -339,6 +386,7 @@ export async function retryStaffNotices(
         ]),
         employeeNumber: profile.employee_number,
         smsSent: smsNotice.status === "sent" || profile.sms_notice_status === "sent",
+        role: profile.role,
       })
     : {
         status: "sent" as const,
@@ -367,9 +415,11 @@ export async function retryStaffNotices(
       error: null,
       success: null,
       warning: `The account was not duplicated. ${warning}`,
+      temporaryPassword: regeneratedPassword,
+      createdEmail: regeneratedPassword ? profile.email : null,
     };
   }
-  return succeeded("Failed notices were sent. The account was not duplicated.");
+  return succeeded("Notices were sent. The account was not duplicated.");
 }
 
 export async function updateStaffEmail(
@@ -389,7 +439,12 @@ export async function updateStaffEmail(
     return failed(validationError);
   }
 
-  const admin = createSupabaseAdminClient();
+  const adminResult = getSafeAdmin();
+  if (!adminResult.admin) {
+    return failed(adminResult.error);
+  }
+  const admin = adminResult.admin;
+
   const { data: profile, error: profileLookupError } = await admin
     .from("profiles")
     .select("id, email, role")
@@ -411,7 +466,11 @@ export async function updateStaffEmail(
   }
 
   const previousEmail = (authLookup.user.email ?? profile.email).toLowerCase();
-  if (email === previousEmail && email === profile.email.toLowerCase() && !authLookup.user.new_email) {
+  if (
+    email === previousEmail &&
+    email === profile.email.toLowerCase() &&
+    !authLookup.user.new_email
+  ) {
     return succeeded("Email address is unchanged.");
   }
 
@@ -429,9 +488,10 @@ export async function updateStaffEmail(
     return failed("An account with this email already exists.");
   }
 
-  const { data: updated, error: updateError } = await admin.auth.admin.updateUserById(profile.id, {
-    email,
-  });
+  const { data: updated, error: updateError } = await admin.auth.admin.updateUserById(
+    profile.id,
+    { email },
+  );
   if (updateError || !updated.user || updated.user.id !== profile.id) {
     const message = updateError?.message ?? "Supabase did not return the updated account.";
     if (/already|registered|exists|duplicate/i.test(message)) {
@@ -440,7 +500,9 @@ export async function updateStaffEmail(
     return failed(`Could not update the authentication email: ${message}`);
   }
 
-  const { data: confirmed, error: confirmError } = await admin.auth.admin.getUserById(profile.id);
+  const { data: confirmed, error: confirmError } = await admin.auth.admin.getUserById(
+    profile.id,
+  );
   if (confirmError || !confirmed.user || confirmed.user.id !== profile.id) {
     return failed(
       "The authentication update could not be confirmed. Check this account in Supabase Auth before trying again.",
@@ -526,8 +588,10 @@ export async function updateStaffProfile(
   if (middleName.length > 80 || firstName.length > 80 || lastName.length > 80) {
     return failed("Names must be 80 characters or fewer.");
   }
-  if (phone && !normalizePhone(phone)) {
-    return failed("Enter a valid mobile number with 10 to 15 digits.");
+  if (phone && (!normalizePhone(phone) || !philippineMobileE164(phone))) {
+    return failed(
+      "Enter a valid Philippine mobile number (e.g. 09171234567 or +639171234567).",
+    );
   }
 
   const supabase = await createSupabaseServerClient();
@@ -537,7 +601,7 @@ export async function updateStaffProfile(
       first_name: firstName,
       middle_name: middleName || null,
       last_name: lastName,
-      phone: phone ? normalizePhone(phone) : null,
+      phone: phone ? philippineMobileE164(phone) : null,
     })
     .eq("id", id)
     .in("role", ["employee", "supervisor"])
@@ -680,7 +744,7 @@ export type DutyActionState = ActionState & {
   configurationId: string | null;
 };
 
-const dutyInitialFields = {
+const dutyInitialFields: DutyActionState = {
   error: null,
   success: null,
   configurationId: null,
@@ -697,7 +761,7 @@ export async function saveDutyConfiguration(
   _previousState: DutyActionState,
   formData: FormData,
 ): Promise<DutyActionState> {
-  await requireHr();
+  const actor = await requireHr();
 
   const configurationId = optionalUuid(field(formData, "configuration_id"));
   const postId = optionalUuid(field(formData, "post_id"));
@@ -756,9 +820,20 @@ export async function saveDutyConfiguration(
   if (error || !data?.configuration_id) {
     return {
       ...dutyInitialFields,
-      error: error?.message.replace(/^.*ERROR:\s*/, "") ?? "The duty configuration could not be saved.",
+      error:
+        error?.message.replace(/^.*ERROR:\s*/, "") ??
+        "The duty configuration could not be saved.",
     };
   }
+
+  await recordAudit({
+    actorId: actor.id,
+    actionType: "duty.saved",
+    recordType: "duty_configuration",
+    recordId: data.configuration_id,
+    summary: `Saved duty configuration (${postName} · ${locationName} · ${shiftName}).`,
+    changes: { active: String(isActive) },
+  });
 
   revalidatePath("/dashboard/hr", "layout");
   revalidatePath("/dashboard/supervisor");
@@ -774,7 +849,7 @@ export async function setDutyConfigurationActive(
   _previousState: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  await requireHr();
+  const actor = await requireHr();
 
   const configurationId = optionalUuid(field(formData, "configuration_id"));
   const postId = optionalUuid(field(formData, "post_id"));
@@ -805,6 +880,18 @@ export async function setDutyConfigurationActive(
   if (error) {
     return failed(error.message.replace(/^.*ERROR:\s*/, ""));
   }
+
+  await recordAudit({
+    actorId: actor.id,
+    actionType: activeValue === "true" ? "duty.activated" : "duty.deactivated",
+    recordType: "duty_configuration",
+    recordId: configurationId ?? postId,
+    summary:
+      activeValue === "true"
+        ? "Duty configuration activated."
+        : "Duty configuration deactivated.",
+    changes: { active: activeValue },
+  });
 
   revalidatePath("/dashboard/hr", "layout");
   revalidatePath("/dashboard/supervisor");

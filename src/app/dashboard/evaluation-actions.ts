@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { EVALUATION_CRITERIA, type EvaluationRating } from "@/lib/assessment/criteria";
-import { inspectEvaluationFile } from "@/lib/assessment/files";
+import { evaluationPathAllowed, inspectEvaluationFile } from "@/lib/assessment/files";
 import { validateRatingBands } from "@/lib/assessment/scoring";
 import { getAuthenticatedProfile } from "@/lib/auth/profile";
 import {
@@ -118,7 +118,11 @@ export async function uploadEvaluationFile(
     .eq("id", assessmentId)
     .maybeSingle();
   if (assessment.error || !assessment.data) {
-    return failed(assessment.error ? schemaMessage(assessment.error.message) : "Evaluation was not found.");
+    return failed(
+      assessment.error
+        ? schemaMessage(assessment.error.message)
+        : "Evaluation was not found.",
+    );
   }
   const assigned = await supabase
     .from("personnel_assignments")
@@ -147,7 +151,7 @@ export async function uploadEvaluationFile(
   const registered = await supabase.rpc("register_evaluation_file", {
     target_assessment_id: assessmentId,
     storage_path: storagePath,
-    file_name: file.name,
+    file_name: inspected.safeName,
     mime_type: inspected.file.mimeType,
     byte_size: bytes.byteLength,
   });
@@ -155,11 +159,21 @@ export async function uploadEvaluationFile(
     await admin.storage.from(BUCKET).remove([storagePath]);
     return failed(schemaMessage(registered.error.message));
   }
+  await recordAudit({
+    actorId: profile.id,
+    actionType: "evaluation.file_uploaded",
+    recordType: "assessment",
+    recordId: assessmentId,
+    summary: "Uploaded evaluation document to private storage.",
+    changes: { mimeType: inspected.file.mimeType },
+  });
   revalidateEvaluation(assessmentId);
   return { error: null, success: "Evaluation file uploaded to private storage." };
 }
 
-export async function createEvaluationFileUrl(fileId: string): Promise<{ error: string | null; url: string | null }> {
+export async function createEvaluationFileUrl(
+  fileId: string,
+): Promise<{ error: string | null; url: string | null }> {
   const profile = await getAuthenticatedProfile();
   if (profile.role !== "hr" && profile.role !== "supervisor") {
     return { error: "You cannot download evaluation files.", url: null };
@@ -176,27 +190,42 @@ export async function createEvaluationFileUrl(fileId: string): Promise<{ error: 
   if (file.error || !file.data) {
     return { error: "That file is outside your access.", url: null };
   }
+  const assessment = await supabase
+    .from("assessments")
+    .select("employee_id")
+    .eq("id", file.data.assessment_id)
+    .maybeSingle();
+  if (!assessment.data) {
+    return { error: "The related evaluation was not found.", url: null };
+  }
+  if (
+    !evaluationPathAllowed(
+      assessment.data.employee_id,
+      file.data.assessment_id,
+      file.data.storage_path,
+    )
+  ) {
+    return { error: "Invalid evaluation storage path.", url: null };
+  }
   if (profile.role === "supervisor") {
-    const assessment = await supabase
-      .from("assessments")
+    const assigned = await supabase
+      .from("personnel_assignments")
       .select("employee_id")
-      .eq("id", file.data.assessment_id)
+      .eq("employee_id", assessment.data.employee_id)
+      .eq("supervisor_id", profile.id)
       .maybeSingle();
-    const assigned = assessment.data
-      ? await supabase
-          .from("personnel_assignments")
-          .select("employee_id")
-          .eq("employee_id", assessment.data.employee_id)
-          .eq("supervisor_id", profile.id)
-          .maybeSingle()
-      : { data: null };
     if (!assigned.data) {
-      return { error: "Supervisors can only download files for assigned personnel.", url: null };
+      return {
+        error: "Supervisors can only download files for assigned personnel.",
+        url: null,
+      };
     }
   }
   try {
     const admin = createSupabaseAdminClient();
-    const signed = await admin.storage.from(BUCKET).createSignedUrl(file.data.storage_path, 60);
+    const signed = await admin.storage
+      .from(BUCKET)
+      .createSignedUrl(file.data.storage_path, 60);
     if (signed.error || !signed.data?.signedUrl) {
       return { error: "The private file link could not be created.", url: null };
     }
@@ -265,13 +294,27 @@ export async function saveRatingConfiguration(
   const approveNow = String(formData.get("approve") ?? "") === "yes";
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.rpc("approve_rating_configuration", {
-    bands: bands.map((band) => ({ label: band.label, min: band.minScore, max: band.maxScore })),
+    bands: bands.map((band) => ({
+      label: band.label,
+      min: band.minScore,
+      max: band.maxScore,
+    })),
     source_note: String(formData.get("sourceNote") ?? ""),
     approve_now: approveNow,
   });
   if (error) {
     return failed(schemaMessage(error.message));
   }
+  await recordAudit({
+    actorId: profile.id,
+    actionType: "rating_config.updated",
+    recordType: "rating_configuration",
+    recordId: "1",
+    summary: approveNow
+      ? "HR approved official rating bands."
+      : "HR saved rating bands (unapproved).",
+    changes: { approved: String(approveNow), bandCount: String(bands.length) },
+  });
   revalidateEvaluation();
   return {
     error: null,
@@ -327,7 +370,10 @@ export async function recalculateRatings(
     return failed(schemaMessage(error.message));
   }
   revalidateEvaluation();
-  return { error: null, success: `Recalculated ${data ?? 0} released rating label(s). Official scores were not changed.` };
+  return {
+    error: null,
+    success: `Recalculated ${data ?? 0} released rating label(s). Official scores were not changed.`,
+  };
 }
 
 export async function issueFinalDecision(
@@ -449,7 +495,9 @@ export async function noteEvaluation(
   return { error: null, success: "Human Resource Officer notation recorded." };
 }
 
-function responsesFrom(formData: FormData): { code: string; rating: EvaluationRating | null; comments: string }[] {
+function responsesFrom(
+  formData: FormData,
+): { code: string; rating: EvaluationRating | null; comments: string }[] {
   return EVALUATION_CRITERIA.map((criterion) => {
     const rating = String(formData.get(`rating-${criterion.code}`) ?? "");
     return {
@@ -461,7 +509,11 @@ function responsesFrom(formData: FormData): { code: string; rating: EvaluationRa
 }
 
 function isRating(value: string): value is EvaluationRating {
-  return value === "exceeds_requirements" || value === "meets_requirements" || value === "does_not_meet_requirements";
+  return (
+    value === "exceeds_requirements" ||
+    value === "meets_requirements" ||
+    value === "does_not_meet_requirements"
+  );
 }
 
 function uuidField(formData: FormData, name: string): string | null {
@@ -476,7 +528,7 @@ function dateField(formData: FormData): string {
 
 function schemaMessage(message: string): string {
   return /evaluation_|rating_|schema cache|does not exist|Bucket not found/i.test(message)
-    ? "Evaluation forms are unavailable until the Phase 6 migration and private evaluation-documents bucket are applied."
+    ? "Evaluation forms are unavailable until supabase/schema.sql and the private evaluation-documents bucket are applied."
     : message;
 }
 

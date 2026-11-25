@@ -31,5 +31,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "Security-Monitoring-And-Assesment-System", "**/*.test.ts"]
+  "exclude": ["node_modules", "Security-Monitoring-And-Assesment-System"]
 }

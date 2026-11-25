@@ -2,7 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { getAuthenticatedProfile } from "@/lib/auth/profile";
-import { allowedTransitions, validateAssessmentSettings, type WorkflowStatus } from "@/lib/assessment/schedule";
+import {
+  allowedTransitions,
+  validateAssessmentSettings,
+  type WorkflowStatus,
+} from "@/lib/assessment/schedule";
 import { recordAudit } from "@/lib/security/audit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -27,7 +31,13 @@ export async function saveAssessmentSettings(
     dueSoonDays: integerField(formData, "dueSoon"),
   };
   const invalid = validateAssessmentSettings(settings);
-  if (invalid || settings.evaluation1OffsetDays == null || settings.evaluation2OffsetDays == null || settings.evaluation3OffsetDays == null || settings.dueSoonDays == null) {
+  if (
+    invalid ||
+    settings.evaluation1OffsetDays == null ||
+    settings.evaluation2OffsetDays == null ||
+    settings.evaluation3OffsetDays == null ||
+    settings.dueSoonDays == null
+  ) {
     return failed(invalid ?? "Enter all assessment intervals.");
   }
   const supabase = await createSupabaseServerClient();
@@ -40,8 +50,24 @@ export async function saveAssessmentSettings(
   if (error) {
     return failed(schemaMessage(error.message));
   }
+  await recordAudit({
+    actorId: profile.id,
+    actionType: "assessment_settings.saved",
+    recordType: "assessment_settings",
+    recordId: "1",
+    summary: "HR updated assessment schedule intervals.",
+    changes: {
+      eval1: String(settings.evaluation1OffsetDays),
+      eval2: String(settings.evaluation2OffsetDays),
+      eval3: String(settings.evaluation3OffsetDays),
+      dueSoon: String(settings.dueSoonDays),
+    },
+  });
   revalidateAssessment();
-  return { error: null, success: "Assessment intervals saved. Synchronize schedules to apply them." };
+  return {
+    error: null,
+    success: "Assessment intervals saved. Synchronize schedules to apply them.",
+  };
 }
 
 export async function syncAssessmentSchedules(
@@ -57,8 +83,25 @@ export async function syncAssessmentSchedules(
   if (error) {
     return failed(schemaMessage(error.message));
   }
+  const result = data ?? {
+    inserted: 0,
+    updated: 0,
+    unchanged: 0,
+    preserved: 0,
+    missing_start: 0,
+  };
+  await recordAudit({
+    actorId: profile.id,
+    actionType: "assessments.synced",
+    recordType: "assessment",
+    recordId: null,
+    summary: "HR synchronized assessment schedules.",
+    changes: {
+      inserted: String(result.inserted),
+      updated: String(result.updated),
+    },
+  });
   revalidateAssessment();
-  const result = data ?? { inserted: 0, updated: 0, unchanged: 0, preserved: 0, missing_start: 0 };
   return {
     error: null,
     success: `Schedules synchronized. Created ${result.inserted}, updated ${result.updated}, unchanged ${result.unchanged}, preserved ${result.preserved}, missing start date ${result.missing_start}.`,
@@ -86,7 +129,11 @@ export async function setAssessmentWorkflow(
     .eq("id", assessmentId)
     .maybeSingle();
   if (current.error || !current.data) {
-    return failed(current.error ? schemaMessage(current.error.message) : "Assessment record was not found.");
+    return failed(
+      current.error
+        ? schemaMessage(current.error.message)
+        : "Assessment record was not found.",
+    );
   }
   if (!allowedTransitions(current.data.workflow_status, profile.role).includes(nextStatus)) {
     return failed("That status change is not allowed.");
@@ -112,7 +159,10 @@ export async function setAssessmentWorkflow(
   }
   await recordAudit({
     actorId: profile.id,
-    actionType: nextStatus === "returned_for_correction" ? "evaluation.returned" : "assessment.status_updated",
+    actionType:
+      nextStatus === "returned_for_correction"
+        ? "evaluation.returned"
+        : "assessment.status_updated",
     recordType: "assessment",
     recordId: assessmentId,
     summary:
@@ -122,7 +172,10 @@ export async function setAssessmentWorkflow(
     changes: { from: current.data.workflow_status, to: nextStatus },
   });
   revalidateAssessment();
-  return { error: null, success: "Assessment tracking status updated. No score or final decision was recorded." };
+  return {
+    error: null,
+    success: "Assessment tracking status updated. No score or final decision was recorded.",
+  };
 }
 
 function integerField(formData: FormData, name: string): number | null {

@@ -175,6 +175,30 @@ export async function listOwnAttendance(
   };
 }
 
+export async function listOwnMonthAttendance(
+  employeeId: string,
+  from: string,
+  to: string,
+): Promise<{ schemaReady: boolean; records: AttendanceView[] }> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("attendance_records")
+    .select("*")
+    .eq("employee_id", employeeId)
+    .gte("attendance_date", from)
+    .lte("attendance_date", to)
+    .order("attendance_date", { ascending: true });
+  if (error) {
+    if (isMissingAttendanceSchema(error.message)) {
+      return { schemaReady: false, records: [] };
+    }
+    throw new Error(`Unable to load attendance records: ${error.message}`);
+  }
+  const rows = data ?? [];
+  const names = await employeeNames(rows.map((row) => row.employee_id));
+  return { schemaReady: true, records: await presentRecords(rows, names) };
+}
+
 export async function loadAttendanceMonitor(
   filters: AttendanceFilters,
   scopeEmployeeIds: string[] | null,
@@ -386,6 +410,8 @@ async function presentRecords(
       postName: postNames.get(row.post_id) ?? "Unavailable",
       locationName: locationNames.get(row.duty_location_id) ?? "Unavailable",
       shiftLabel: shiftNames.get(row.duty_shift_id) ?? "Unavailable",
+      timeInAt: row.time_in_at,
+      timeOutAt: row.time_out_at,
       timeInLabel: formatManilaDateTime(row.time_in_at),
       timeOutLabel: formatManilaDateTime(row.time_out_at),
       durationLabel: formatDuration(durationMinutes(row.time_in_at, row.time_out_at)),

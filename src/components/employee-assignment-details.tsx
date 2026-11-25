@@ -21,11 +21,13 @@ function AssignmentField({
   value: string | null;
 }) {
   return (
-    <div>
-      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+    <div className="rounded-lg border border-slate-200 p-3.5 dark:border-slate-800">
+      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
         {label}
       </dt>
-      <dd className="mt-1 text-sm text-slate-900">{value || "Not assigned"}</dd>
+      <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-white">
+        {value || "Not assigned"}
+      </dd>
     </div>
   );
 }
@@ -39,12 +41,12 @@ export function EmployeeAssignmentDetails({
     return (
       <section aria-labelledby="assignment-heading">
         <h2
-          className="text-lg font-semibold text-slate-900"
+          className="text-lg font-semibold text-slate-900 dark:text-white"
           id="assignment-heading"
         >
           Current assignment
         </h2>
-        <p className="mt-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+        <p className="mt-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm leading-6 text-slate-600 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400">
           No current assignment is available. Contact HR for assignment
           information.
         </p>
@@ -59,7 +61,10 @@ export function EmployeeAssignmentDetails({
 
   return (
     <section aria-labelledby="assignment-heading">
-      <h2 className="text-lg font-semibold text-slate-900" id="assignment-heading">
+      <h2
+        className="text-lg font-semibold text-slate-900 dark:text-white"
+        id="assignment-heading"
+      >
         Current assignment
       </h2>
       <dl className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -75,9 +80,7 @@ export function EmployeeAssignmentDetails({
         <AssignmentField
           label="Duty shift"
           value={
-            assignment.shiftName
-              ? `${assignment.shiftName}${shiftTime}`
-              : null
+            assignment.shiftName ? `${assignment.shiftName}${shiftTime}` : null
           }
         />
         <AssignmentField
