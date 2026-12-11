@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { EvaluationForm } from "@/components/evaluation-form";
 import { DashboardPlaceholder } from "@/components/dashboard-placeholder";
+import { EvaluationForm } from "@/components/evaluation-form";
 import { loadEvaluationDetail } from "@/lib/assessment/evaluation-queries";
 import { requireRole } from "@/lib/auth/profile";
 
@@ -20,9 +20,18 @@ export default async function SupervisorEvaluationPage({
 
   return (
     <DashboardPlaceholder profile={profile} role="supervisor">
-      <Link className="text-sm font-semibold text-blue-900 hover:text-blue-700" href="/dashboard/supervisor/assessment">
-        Back to assigned assessments
-      </Link>
+      <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+        <Link
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline dark:text-blue-400"
+          href="/dashboard/supervisor/assessment"
+        >
+          ← Back to assigned assessments
+        </Link>
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          Supervisor Review
+        </span>
+      </div>
+
       <div className="mt-4">
         <EvaluationForm actor="supervisor" detail={detail} />
       </div>

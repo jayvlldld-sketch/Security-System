@@ -40,11 +40,14 @@ export async function proxy(request: NextRequest) {
     .select("role, is_active")
     .eq("id", data.user.id)
     .maybeSingle();
+
   if (!profile.error && profile.data && !profile.data.is_active) {
     return redirectWithSession(request, response, "/login", "?inactive=1");
   }
+
   if (!profile.error && profile.data && isUserRole(profile.data.role)) {
     const required = requiredRoleForPath(request.nextUrl.pathname);
+    // If the user already has the required role, let them proceed!
     if (required && profile.data.role !== required) {
       return redirectWithSession(request, response, dashboardPath(profile.data.role));
     }
@@ -53,7 +56,12 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-function redirectWithSession(request: NextRequest, response: NextResponse, pathname: string, search = "") {
+function redirectWithSession(
+  request: NextRequest,
+  response: NextResponse,
+  pathname: string,
+  search = "",
+) {
   const url = request.nextUrl.clone();
   url.pathname = pathname;
   url.search = search;

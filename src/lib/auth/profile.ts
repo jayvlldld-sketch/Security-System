@@ -17,36 +17,18 @@ export async function getAuthenticatedProfile(): Promise<AuthenticatedProfile> {
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.getUser();
 
-  if (error) {
-    if (
-      error.name === "AuthSessionMissingError" ||
-      error.status === 400 ||
-      error.status === 401
-    ) {
-      redirect("/login");
-    }
-
-    throw new Error(`Unable to verify the current Supabase session: ${error.message}`);
-  }
-  if (!data.user) {
+  if (error || !data.user) {
     redirect("/login");
   }
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select(
-      "id, email, role, first_name, last_name, phone, employee_number, is_active",
-    )
+    .select("id, email, role, first_name, last_name, phone, employee_number, is_active")
     .eq("id", data.user.id)
     .maybeSingle();
 
-  if (profileError) {
-    throw new Error(`Unable to load the signed-in user's profile: ${profileError.message}`);
-  }
-  if (!profile) {
-    throw new Error(
-      "This account has no profile. Run supabase/schema.sql and create its profile before signing in.",
-    );
+  if (profileError || !profile) {
+    redirect("/login");
   }
   if (!isUserRole(profile.role)) {
     throw new Error(`The account has an unsupported role: ${profile.role}`);
@@ -71,6 +53,7 @@ export async function requireRole(role: UserRole): Promise<AuthenticatedProfile>
   const profile = await getAuthenticatedProfile();
 
   if (profile.role !== role) {
+    console.error(`[ACCESS DENIED] Expected role ${role}, but user ${profile.email} has role ${profile.role}`);
     redirect(dashboardPath(profile.role));
   }
 

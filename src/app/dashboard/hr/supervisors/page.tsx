@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DashboardPlaceholder } from "@/components/dashboard-placeholder";
-import { requireRole } from "@/lib/auth/profile";
+import { getAuthenticatedProfile } from "@/lib/auth/profile";
+import { dashboardPath } from "@/lib/auth/roles";
+import { redirect } from "next/navigation";
 import type { AssignmentSummary, HRStaffMember } from "@/lib/personnel/types";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -10,20 +12,26 @@ export const metadata: Metadata = {
 };
 
 export default async function SupervisorDashboardPage() {
-  const profile = await requireRole("supervisor");
+  const profile = await getAuthenticatedProfile();
+  if (profile.role !== "supervisor" && profile.role !== "hr") {
+    redirect(dashboardPath(profile.role));
+  }
+
   const supabase = await createSupabaseServerClient();
-  const { data: assignments, error: assignmentsError } = await supabase
-    .from("personnel_assignments")
-    .select("*")
-    .eq("supervisor_id", profile.id)
-    .order("start_date");
+  
+  // If HR is viewing, allow selecting or viewing all assignments; if supervisor, filter by supervisor_id
+  let query = supabase.from("personnel_assignments").select("*").order("start_date");
+  if (profile.role === "supervisor") {
+    query = query.eq("supervisor_id", profile.id);
+  }
+  const { data: assignments, error: assignmentsError } = await query;
 
   if (assignmentsError) {
     throw new Error(`Unable to load assigned personnel: ${assignmentsError.message}`);
   }
 
   let staff: HRStaffMember[] = [];
-  if (assignments.length) {
+  if (assignments && assignments.length) {
     const employeeIds = assignments.map((assignment) => assignment.employee_id);
     const postIds = [...new Set(assignments.map((assignment) => assignment.post_id))];
     const locationIds = [
@@ -32,8 +40,11 @@ export default async function SupervisorDashboardPage() {
     const shiftIds = [
       ...new Set(assignments.map((assignment) => assignment.duty_shift_id)),
     ];
+    const supervisorIds = [
+      ...new Set(assignments.map((assignment) => assignment.supervisor_id)),
+    ];
 
-    const [employeesResult, postsResult, locationsResult, shiftsResult] =
+    const [employeesResult, postsResult, locationsResult, shiftsResult, supervisorsResult] =
       await Promise.all([
         supabase
           .from("profiles")
@@ -51,6 +62,10 @@ export default async function SupervisorDashboardPage() {
           .from("duty_shifts")
           .select("id, name, start_time, end_time")
           .in("id", shiftIds),
+        supabase
+          .from("profiles")
+          .select("id, first_name, last_name, email")
+          .in("id", supervisorIds),
       ]);
 
     if (employeesResult.error) {
@@ -80,6 +95,12 @@ export default async function SupervisorDashboardPage() {
     const shiftsById = new Map(
       shiftsResult.data.map((shift) => [shift.id, shift]),
     );
+    const supervisorsById = new Map(
+      (supervisorsResult.data ?? []).map((sup) => [
+        sup.id,
+        [sup.first_name, sup.last_name].filter(Boolean).join(" ") || sup.email,
+      ]),
+    );
 
     staff = assignments.flatMap((assignment) => {
       const employee = employeesById.get(assignment.employee_id);
@@ -90,9 +111,9 @@ export default async function SupervisorDashboardPage() {
       const post = postsById.get(assignment.post_id);
       const location = locationsById.get(assignment.duty_location_id);
       const shift = shiftsById.get(assignment.duty_shift_id);
+      const supName = supervisorsById.get(assignment.supervisor_id) ?? "Supervisor";
       const assignmentSummary: AssignmentSummary = {
-        supervisor_name:
-          `${profile.first_name} ${profile.last_name}`.trim() || profile.email,
+        supervisor_name: supName,
         post_name: post?.name ?? "Unavailable",
         location_name: location?.name ?? "Unavailable",
         location_address: location?.address ?? null,
@@ -107,7 +128,7 @@ export default async function SupervisorDashboardPage() {
   }
 
   return (
-    <DashboardPlaceholder profile={profile} role="supervisor">
+    <DashboardPlaceholder profile={profile} role={profile.role === "hr" ? "hr" : "supervisor"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
@@ -120,13 +141,13 @@ export default async function SupervisorDashboardPage() {
         <div className="flex flex-wrap gap-2">
           <Link
             className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            href="/dashboard/supervisor/attendance"
+            href={profile.role === "hr" ? "/dashboard/hr/attendance" : "/dashboard/supervisor/attendance"}
           >
             View Attendance
           </Link>
           <Link
             className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
-            href="/dashboard/supervisor/assessment"
+            href={profile.role === "hr" ? "/dashboard/hr/assessment" : "/dashboard/supervisor/assessment"}
           >
             Open Assessments
           </Link>
@@ -182,6 +203,14 @@ export default async function SupervisorDashboardPage() {
                   <>
                     <div>
                       <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Supervisor
+                      </dt>
+                      <dd className="mt-1 text-slate-900 dark:text-slate-200">
+                        {assignmentSummary.supervisor_name}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                         Post
                       </dt>
                       <dd className="mt-1 text-slate-900 dark:text-slate-200">
@@ -227,7 +256,7 @@ export default async function SupervisorDashboardPage() {
         </div>
       ) : (
         <p className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400">
-          No employees are currently assigned to you.
+          No personnel assignments found.
         </p>
       )}
     </DashboardPlaceholder>

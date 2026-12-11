@@ -179,27 +179,26 @@ async function sendUnisms(phone: string, body: string): Promise<Response> {
   if (!endpoint.startsWith("https://")) {
     throw new Error("UNISMS_API_URL must use HTTPS.");
   }
-  const apiKey = process.env.UNISMS_API_KEY?.trim() ?? "";
-  const sender = process.env.UNISMS_SENDER?.trim();
-  const authMode = process.env.UNISMS_AUTH_MODE?.trim().toLowerCase() || "bearer";
+  const secretKey =
+    process.env.UNISMS_SECRET_KEY?.trim() ||
+    process.env.UNISMS_API_KEY?.trim() ||
+    "";
+  const senderId =
+    process.env.UNISMS_SENDER_ID?.trim() ||
+    process.env.UNISMS_SENDER?.trim() ||
+    "UnisoftHey";
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "application/json",
+    Authorization: `Bearer ${secretKey}`,
   };
-  if (authMode === "x-api-key") {
-    headers["x-api-key"] = apiKey;
-  } else {
-    headers.Authorization = `Bearer ${apiKey}`;
-  }
 
   const payload: Record<string, string> = {
     recipient: phone,
     content: body,
+    sender_id: senderId,
   };
-  if (sender) {
-    payload.sender_id = sender;
-  }
 
   return fetch(endpoint, {
     method: "POST",
