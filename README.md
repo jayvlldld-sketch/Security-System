@@ -3,7 +3,7 @@
 Phase 1 foundation for Global Ground Force Security Agency Inc. The application
 uses Next.js, TypeScript, Tailwind CSS, Supabase Authentication, and PostgreSQL.
 
-## Requirements
+## Requirements f
 
 - Node.js 20.9 or newer
 - A Supabase project
